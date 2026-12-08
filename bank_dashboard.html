@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bank Finder Dashboard</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #172b3a;
+      background: #f3f6f8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header {
+      padding: 2rem max(1.25rem, calc((100% - 1040px) / 2));
+      color: white;
+      background: #123b50;
+    }
+    header h1 { margin: 0 0 .4rem; font-size: clamp(1.6rem, 4vw, 2.2rem); }
+    header p { margin: 0; color: #d3e2e8; }
+    main { max-width: 1040px; margin: 2rem auto; padding: 0 1.25rem; }
+    #search-form { display: flex; gap: .75rem; }
+    input, button { min-height: 46px; border-radius: 8px; font: inherit; }
+    input {
+      flex: 1;
+      min-width: 0;
+      padding: .65rem .85rem;
+      border: 1px solid #bac8d0;
+      background: white;
+    }
+    button {
+      padding: .65rem 1.15rem;
+      border: 0;
+      color: white;
+      background: #176b65;
+      cursor: pointer;
+      font-weight: 650;
+    }
+    button:disabled { opacity: .65; cursor: wait; }
+    #filter-panel {
+      margin: 1.25rem 0;
+      padding: 1rem;
+      border: 1px solid #dce4e8;
+      border-radius: 12px;
+      background: white;
+    }
+    #filter-panel h2 { margin: 0 0 .85rem; font-size: 1.05rem; }
+    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .8rem; }
+    .filters label { display: grid; gap: .3rem; color: #526876; font-size: .86rem; font-weight: 650; }
+    .filters input { width: 100%; }
+    #status { min-height: 1.5rem; margin: 1.25rem 0; color: #526876; }
+    #status.error { color: #a42b32; }
+    #results { display: grid; gap: 1rem; }
+    .bank {
+      padding: 1.15rem;
+      border: 1px solid #dce4e8;
+      border-radius: 12px;
+      background: white;
+      box-shadow: 0 3px 12px #16394b0b;
+    }
+    .bank h2 { margin: 0 0 .8rem; font-size: 1.2rem; }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .65rem 1.25rem; }
+    .fact { overflow-wrap: anywhere; }
+    .label { display: block; margin-bottom: .15rem; color: #5c707d; font-size: .78rem; font-weight: 700; text-transform: uppercase; }
+    a { color: #12675f; }
+    details { margin-top: 1rem; border-top: 1px solid #e6ecef; padding-top: .8rem; }
+    summary { cursor: pointer; font-weight: 650; }
+    dl { display: grid; grid-template-columns: minmax(120px, .35fr) 1fr; gap: .4rem .8rem; margin-bottom: 0; }
+    dt { color: #526876; overflow-wrap: anywhere; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    @media (max-width: 560px) {
+      #search-form { flex-direction: column; }
+      #search-form button { width: 100%; }
+      dl { grid-template-columns: 1fr; gap: .15rem; }
+      dd { margin-bottom: .45rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Bank Finder</h1>
+    <p>Explore OpenStreetMap-mapped branches and available location details by area.</p>
+  </header>
+  <main>
+    <form id="search-form">
+      <input id="area" name="area" type="search" placeholder="Enter a town, district, or area" required>
+      <button id="search-button" type="submit">Search banks</button>
+    </form>
+    <section id="filter-panel" aria-label="Filter bank results">
+      <h2>Filter results</h2>
+      <div class="filters">
+        <label>Bank name
+          <input id="bank-filter" type="search" placeholder="e.g. bank or brand">
+        </label>
+        <label>Branch name
+          <input id="branch-filter" type="search" placeholder="Branch name">
+        </label>
+        <label>Country
+          <input id="country-filter" type="search" placeholder="Country">
+        </label>
+        <label>State / region
+          <input id="state-filter" type="search" placeholder="State or region">
+        </label>
+        <label>Branch location
+          <input id="location-filter" type="search" placeholder="Address, city, or postcode">
+        </label>
+      </div>
+    </section>
+    <p id="status" role="status" aria-live="polite">Search an area to see mapped bank branches.</p>
+    <p>Coverage and branch details depend on OpenStreetMap contributors. IFSC codes are not included.</p>
+    <section id="results" aria-label="Bank search results"></section>
+  </main>
+  <script>
+    const form = document.querySelector("#search-form");
+    const input = document.querySelector("#area");
+    const button = document.querySelector("#search-button");
+    const status = document.querySelector("#status");
+    const results = document.querySelector("#results");
+    const bankFilter = document.querySelector("#bank-filter");
+    const branchFilter = document.querySelector("#branch-filter");
+    const countryFilter = document.querySelector("#country-filter");
+    const stateFilter = document.querySelector("#state-filter");
+    const locationFilter = document.querySelector("#location-filter");
+    const filters = [bankFilter, branchFilter, countryFilter, stateFilter, locationFilter];
+    let searchResult = null;
+
+    function includesText(value, query) {
+      return String(value || "").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+    }
+
+    function applyFilters() {
+      if (!searchResult) return;
+      const visibleBanks = searchResult.banks.filter((bank) => {
+        const tags = bank.tags || {};
+        return includesText([bank.bank_name, bank.name, tags.brand, tags.operator].join(" "), bankFilter.value)
+          && includesText([bank.branch_name, tags.branch].join(" "), branchFilter.value)
+          && includesText([bank.country, searchResult.country, tags["addr:country"]].join(" "), countryFilter.value)
+          && includesText([bank.state, searchResult.state, tags["addr:state"], tags["addr:province"]].join(" "), stateFilter.value)
+          && includesText([bank.address, searchResult.area, tags["addr:city"], tags["addr:suburb"], tags["addr:postcode"]].join(" "), locationFilter.value);
+      });
+      status.className = "";
+      status.textContent = `Showing ${visibleBanks.length} of ${searchResult.count} mapped banks in ${searchResult.area}${searchResult.state ? `, ${searchResult.state}` : ""}${searchResult.country ? `, ${searchResult.country}` : ""}.`;
+      if (!visibleBanks.length) status.textContent += " No branches match these filters.";
+      results.replaceChildren(...visibleBanks.map(createBankCard));
+    }
+
+    function addFact(container, label, value, href) {
+      if (value === null || value === undefined || value === "") return;
+      const fact = document.createElement("div");
+      fact.className = "fact";
+      const heading = document.createElement("span");
+      heading.className = "label";
+      heading.textContent = label;
+      fact.append(heading);
+      if (href) {
+        const link = document.createElement("a");
+        link.href = href;
+        link.textContent = value;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        fact.append(link);
+      } else {
+        const text = document.createElement("span");
+        text.textContent = value;
+        fact.append(text);
+      }
+      container.append(fact);
+    }
+
+    function safeWebsite(value) {
+      try {
+        const url = new URL(value);
+        return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+      } catch {
+        return "";
+      }
+    }
+
+    function createBankCard(bank) {
+      const card = document.createElement("article");
+      card.className = "bank";
+      const title = document.createElement("h2");
+      title.textContent = bank.bank_name || bank.name || "Unnamed bank";
+      card.append(title);
+
+      const facts = document.createElement("div");
+      facts.className = "facts";
+      addFact(facts, "Branch name", bank.branch_name);
+      addFact(facts, "Address", bank.address);
+      addFact(facts, "State / region", bank.state);
+      addFact(facts, "Country", bank.country);
+      if (bank.latitude !== null && bank.longitude !== null) {
+        const coordinates = `${bank.latitude}, ${bank.longitude}`;
+        const mapUrl = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(bank.latitude)}&mlon=${encodeURIComponent(bank.longitude)}#map=18/${encodeURIComponent(bank.latitude)}/${encodeURIComponent(bank.longitude)}`;
+        addFact(facts, "Coordinates", coordinates, mapUrl);
+      }
+      addFact(facts, "Phone", bank.phone, bank.phone ? `tel:${encodeURIComponent(bank.phone)}` : "");
+      addFact(facts, "Email", bank.email, bank.email ? `mailto:${encodeURIComponent(bank.email)}` : "");
+      addFact(facts, "Website", bank.website, bank.website ? safeWebsite(bank.website) : "");
+      addFact(facts, "Opening hours", bank.opening_hours);
+      card.append(facts);
+
+      if (bank.tags && Object.keys(bank.tags).length) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = `All mapped details (${Object.keys(bank.tags).length})`;
+        details.append(summary);
+        const list = document.createElement("dl");
+        for (const [key, value] of Object.entries(bank.tags).sort(([a], [b]) => a.localeCompare(b))) {
+          const term = document.createElement("dt");
+          term.textContent = key;
+          const definition = document.createElement("dd");
+          definition.textContent = value;
+          list.append(term, definition);
+        }
+        details.append(list);
+        card.append(details);
+      }
+
+      if (bank.osm_type && bank.osm_id) {
+        const type = bank.osm_type === "relation" ? "relation" : bank.osm_type;
+        const link = document.createElement("p");
+        const anchor = document.createElement("a");
+        anchor.href = `https://www.openstreetmap.org/${type}/${bank.osm_id}`;
+        anchor.textContent = "View OpenStreetMap record";
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        link.append(anchor);
+        card.append(link);
+      }
+      return card;
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const area = input.value.trim();
+      if (!area) return;
+      button.disabled = true;
+      searchResult = null;
+      results.replaceChildren();
+      status.className = "";
+      status.textContent = "Searching OpenStreetMap…";
+      try {
+        const response = await fetch(`/api/search?area=${encodeURIComponent(area)}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Search failed.");
+        searchResult = data;
+        applyFilters();
+        if (!data.count) status.textContent += " Try another area or check the spelling.";
+      } catch (error) {
+        searchResult = null;
+        status.className = "error";
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    filters.forEach((filter) => filter.addEventListener("input", applyFilters));
+  </script>
+</body>
+</html>
